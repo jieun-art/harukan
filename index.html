@@ -637,6 +637,18 @@
       background: rgba(122,169,216,.11);
       box-shadow: inset 0 0 0 2px rgba(122,169,216,.45);
     }
+    .schedule-memo {
+      position: fixed; z-index: 95; pointer-events: none;
+      width: max-content; max-width: min(340px, calc(100vw - 24px));
+      max-height: min(440px, calc(100vh - 24px)); overflow: hidden;
+      padding: 12px 15px; background: #fff; color: var(--text);
+      border: 1px solid #e6e6e6; border-left: 4px solid var(--memo-color);
+      border-radius: 10px; box-shadow: 0 5px 22px rgba(30,30,30,.15);
+      font-size: 13px; line-height: 1.55; overflow-wrap: anywhere;
+    }
+    .schedule-memo[hidden] { display: none; }
+    .schedule-memo strong { display: block; margin-bottom: 4px; font-size: 14px; }
+    .schedule-memo div { white-space: pre-wrap; color: #4a4e56; }
     .time-block {
       --block-color: #8f9;
       --block-text: #252525;
@@ -1661,7 +1673,7 @@
       const SNAP = 15;
       const MIN_DURATION = 30;
       const TIMELINE_BLOCK_GAP_PX = 1;
-      const TIMELINE_OVERLAP_STEP_PX = 4;
+      const TIMELINE_OVERLAP_STEP_PX = 14;
       const DEFAULT_DAY_START_MIN = 6 * 60;
 
       const normalizeDayStartMin = (value, fallback = DEFAULT_DAY_START_MIN) => {
@@ -1786,7 +1798,6 @@
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       }
       let dragPayload = null;
-      let pointerAction = null;
       let toastTimer = null;
       let pendingCategoryDeleteId = null;
       let pendingTaskDeleteId = null;
@@ -2742,7 +2753,47 @@
         });
       }
 
+      const memoTip = document.createElement('aside');
+      memoTip.className = 'schedule-memo';
+      memoTip.setAttribute('role', 'tooltip');
+      memoTip.hidden = true;
+      const memoTitle = document.createElement('strong');
+      const memoText = document.createElement('div');
+      memoTip.append(memoTitle, memoText);
+      document.body.appendChild(memoTip);
+
+      function hideMemo() {
+        if (memoTip.hidden) return;
+        memoTip.hidden = true;
+        memoTitle.textContent = memoText.textContent = '';
+      }
+      function attachMemo(element, o) {
+        if (o.kind !== 'task' || typeof o.note !== 'string' || !o.note.trim()) return;
+        element.removeAttribute('title');
+        element.addEventListener('pointerenter', e => {
+          if (e.pointerType !== 'mouse' || e.buttons || dragPayload) return;
+          memoTitle.textContent = o.title;
+          memoText.textContent = o.note.trim();
+          memoTip.style.setProperty('--memo-color', occurrenceCategory(o).color);
+          memoTip.hidden = false;
+          const rect = element.getBoundingClientRect();
+          const w = memoTip.offsetWidth, h = memoTip.offsetHeight;
+          const x = rect.right + 10 + w <= innerWidth - 12 ? rect.right + 10 : rect.left - w - 10;
+          const y = x < 12 ? (rect.bottom + h + 22 <= innerHeight ? rect.bottom + 10 : rect.top - h - 10) : rect.top;
+          memoTip.style.left = clamp(x, 12, innerWidth - w - 12) + 'px';
+          memoTip.style.top = clamp(y, 12, innerHeight - h - 12) + 'px';
+        });
+        element.addEventListener('pointerleave', hideMemo);
+      }
+      document.addEventListener('pointerdown', hideMemo, true);
+      document.addEventListener('scroll', hideMemo, true);
+      document.addEventListener('visibilitychange', hideMemo);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') hideMemo(); });
+      window.addEventListener('blur', hideMemo);
+      window.addEventListener('resize', hideMemo);
+
       function renderCalendar() {
+        hideMemo();
         const plannerTodayISO = currentPlannerDateISO();
         const view = viewMonthDate();
         const y = view.getFullYear(), m = view.getMonth();
@@ -2768,6 +2819,7 @@
             return `<span class="day-preview-item" title="${escapeHTML(displayTitle)}"><span class="preview-dot" style="background:${c.color}"></span><span class="preview-title">${escapeHTML(truncateText(displayTitle, 10))}</span></span>`;
           }).join('');
           cell.innerHTML = `<span class="date-num">${d.getDate()}</span>${occ.length && done === occ.length ? '<span class="day-complete">✓</span>' : ''}<div class="day-preview">${previews}${incomplete.length>3 ? `<span class="day-more">+${incomplete.length-3}개</span>` : ''}</div>`;
+          cell.querySelectorAll('.day-preview-item').forEach((item, i) => attachMemo(item, incomplete[i]));
           cell.addEventListener('click', () => {
             state.selectedDate = iso;
             state.viewMonth = `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
@@ -2804,6 +2856,7 @@
           const d = parseISO(o.date);
           const row = document.createElement('div');
           row.className = 'month-task';
+          attachMemo(row, o);
           const displayTitle = o.ddayLabel ? `${o.ddayLabel} · ${o.title}` : o.title;
           row.innerHTML = `<span class="bar" style="background:${c.color}"></span><span class="md">${d.getMonth()+1}/${d.getDate()} ${WEEK_KO[d.getDay()]}</span><span class="title">${escapeHTML(displayTitle)}</span><span class="badge-mini">${o.kind === 'habit' ? '반복' : o.kind === 'dday' ? 'D-Day' : (o.startMin!==null ? minutesToTime(o.startMin) : c.name)}</span>`;
           row.addEventListener('click', () => {
@@ -2873,6 +2926,7 @@
             row.style.setProperty('--task-color', c.color);
             row.draggable = true;
             row.dataset.instanceId = o.instanceId;
+            attachMemo(row, o);
             const endMin = o.startMin !== null ? (o.startMin + o.duration) % 1440 : null;
             const timeMeta = o.startMin !== null ? `${minutesToTime(o.startMin)}–${minutesToTime(endMin)} · ${formatDuration(o.duration)}` : `미배치 · ${formatDuration(o.duration)}`;
             row.innerHTML = `
@@ -2926,6 +2980,7 @@
       }
 
       function renderTimeline() {
+        hideMemo();
         const plannerTodayISO = currentPlannerDateISO();
         const dates = timelineDates();
         els.timelineDateRow.innerHTML = '<div class="timeline-date-spacer" aria-hidden="true"></div>';
@@ -3000,7 +3055,12 @@
             block.innerHTML = `<div class="block-title">${escapeHTML(o.title)}</div><div class="block-time">${minutesToTime(o.startMin)}–${minutesToTime((o.startMin+o.duration) % 1440)}</div><button class="block-check" title="완료"><span class="block-check-mark">${o.completed ? '✓' : ''}</span></button><div class="resize-handle"></div>`;
             block.querySelector('.block-check').addEventListener('pointerdown', e => e.stopPropagation());
             block.querySelector('.block-check').addEventListener('click', e => { e.stopPropagation(); setOccurrenceComplete(o.instanceId, !o.completed); });
-            block.addEventListener('dblclick', () => openOccurrenceEditor(o));
+            block.title = o.kind === 'habit' ? '더블클릭하여 반복 일정 전체 수정' : '더블클릭하여 수정';
+            attachMemo(block, o);
+            block.addEventListener('dblclick', e => {
+              if (e.button !== 0 || e.target.closest('.block-check')) return;
+              openOccurrenceEditor(o);
+            });
             block.addEventListener('pointerdown', e => beginPointerAction(e, o, block, dayIndex));
             lane.appendChild(block);
           });
@@ -3034,11 +3094,10 @@
       }
 
       function beginPointerAction(e, occ, block, originalDayIndex) {
-        if (e.button !== 0 || e.target.closest('.block-check')) return;
+        if (!e.isPrimary || e.button !== 0 || e.target.closest('.block-check')) return;
         const resizing = e.target.classList.contains('resize-handle');
-        e.preventDefault();
         block.setPointerCapture(e.pointerId);
-        pointerAction = {
+        const pointerAction = {
           type: resizing ? 'resize' : 'move',
           instanceId: occ.instanceId,
           originalDate: occ.date,
@@ -3053,8 +3112,7 @@
           unscheduleCandidate: false,
           block
         };
-        block.style.zIndex = '30';
-        if (!resizing) document.body.classList.add('is-timeline-dragging');
+        let dragging = false;
 
         const cleanupDragUI = () => {
           block.style.zIndex = '';
@@ -3065,7 +3123,13 @@
         };
 
         const onMove = ev => {
-          if (!pointerAction) return;
+          if (ev.pointerId !== e.pointerId) return;
+          if (!dragging) {
+            if (Math.hypot(ev.clientX - pointerAction.startX, ev.clientY - pointerAction.startY) < 5) return;
+            dragging = true;
+            block.style.zIndex = '30';
+            if (!resizing) document.body.classList.add('is-timeline-dragging');
+          }
           const deltaY = snap(ev.clientY - pointerAction.startY);
           if (pointerAction.type === 'move') {
             const canvasRect = els.timelineCanvas.getBoundingClientRect();
@@ -3104,10 +3168,14 @@
           block.removeEventListener('pointermove', onMove);
           block.removeEventListener('pointerup', onUp);
           block.removeEventListener('pointercancel', onCancel);
+          block.removeEventListener('lostpointercapture', onCancel);
         };
 
         const onUp = ev => {
-          if (!pointerAction) return;
+          if (ev.pointerId !== e.pointerId) return;
+          detachPointerListeners();
+          // 클릭만 한 경우 저장하거나 블록을 다시 만들면 더블클릭이 끊긴다.
+          if (!dragging) return;
           const action = pointerAction;
           const deltaY = snap(ev.clientY - action.startY);
           if (action.type === 'move' && action.unscheduleCandidate) {
@@ -3116,32 +3184,35 @@
           } else if (action.type === 'move') {
             const nextDisplay = clamp(action.originalDisplayStart + deltaY, 0, 1440 - action.originalDuration);
             const nextClock = timelineToClockMin(nextDisplay);
-            setOccurrenceSchedule(action.instanceId, nextClock, action.originalDuration, action.targetDate);
+            if (nextClock !== action.originalStart || action.targetDate !== action.originalDate) {
+              setOccurrenceSchedule(action.instanceId, nextClock, action.originalDuration, action.targetDate);
+            }
             if (action.targetDate !== action.originalDate) toast(`${formatKoreanDate(action.targetDate, false)} 일정으로 옮겼습니다.`);
           } else {
             const nextDur = clamp(action.originalDuration + deltaY, MIN_DURATION, Math.max(MIN_DURATION, 1440 - action.originalDisplayStart));
-            setOccurrenceSchedule(action.instanceId, action.originalStart, nextDur, action.originalDate);
+            if (nextDur !== action.originalDuration) {
+              setOccurrenceSchedule(action.instanceId, action.originalStart, nextDur, action.originalDate);
+            }
           }
           cleanupDragUI();
-          pointerAction = null;
-          detachPointerListeners();
           renderAll();
         };
 
         // 모바일 브라우저가 터치를 스크롤/제스처로 가로채 pointercancel을 보낼 수 있습니다.
         // cancel 이벤트의 좌표를 정상 종료처럼 사용하면 clientY가 0에 가까워져 일정이 시간표 맨 위로 튈 수 있으므로,
         // 취소 시에는 일정 데이터를 변경하지 않고 원래 상태로 되돌립니다.
-        const onCancel = () => {
-          if (!pointerAction) return;
-          cleanupDragUI();
-          pointerAction = null;
+        const onCancel = ev => {
+          if (ev.pointerId !== e.pointerId) return;
           detachPointerListeners();
+          if (!dragging) return;
+          cleanupDragUI();
           renderAll();
         };
 
         block.addEventListener('pointermove', onMove);
         block.addEventListener('pointerup', onUp);
         block.addEventListener('pointercancel', onCancel);
+        block.addEventListener('lostpointercapture', onCancel);
       }
 
       function renderManagers() {
